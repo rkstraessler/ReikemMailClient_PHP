@@ -213,11 +213,14 @@ Pull requests run the test matrix for PHP 8.0 to 8.6. Releases are published fro
 
 ## Releasing
 
-Open the [Release workflow](https://github.com/rkstraessler/ReikemMailClient_PHP/actions/workflows/release.yml), choose **Run workflow** on `main`, and enter a new tag such as `v1.2.0`.
+Start a release in one of two ways:
 
-The workflow tests the selected commit, builds the versioned WordPress ZIP and its checksum, and attaches both files to a GitHub draft before publishing. Its Actions run summary links to the follow-up workflow, which updates Packagist on the release tag and verifies the published version and commit.
+- **Run workflow:** open the [Release workflow](https://github.com/rkstraessler/ReikemMailClient_PHP/actions/workflows/release.yml), choose **Run workflow** on `main`, and enter a new tag such as `v1.2.0`. The workflow tests the commit, builds the versioned WordPress ZIP and its checksum, publishes the GitHub release with generated notes, and starts the follow-up run on the tag (linked in the run summary).
+- **GitHub release:** create and publish a release for a new tag on `main` in the GitHub UI. The workflow attaches the WordPress ZIP and checksum to it.
 
-Tags such as `v1.2.0-beta.1` create prereleases. To retry a failed publication or Packagist update, rerun the failed jobs from the corresponding workflow run.
+In both cases the run on the tag tests it again, updates Packagist and verifies that Packagist lists the version for the tagged commit.
+
+Tags such as `v1.2.0-beta.1` must be published as pre-releases. To retry a failed publication or Packagist update, rerun the failed jobs from the corresponding workflow run.
 
 Consumers then update with `composer update reikem/mail-client`.
 

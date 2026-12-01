@@ -70,16 +70,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
-          VERSION: ${{ steps.version.outputs.version }}
           PRERELEASE: ${{ steps.version.outputs.prerelease }}
         run: |
-          release="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets)"
-          if ! jq -e --argjson prerelease "$PRERELEASE" --arg zip "rkmail-wordpress-$VERSION.zip" '
-            .isDraft == false and .isPrerelease == $prerelease and
-            ([.assets[] | select(.state == "uploaded" and .size > 0) | .name] |
-             index($zip) != null and index($zip + ".sha256") != null)
-          ' <<< "$release" > /dev/null; then
-            echo "::error::The published release must match its tag channel and include the WordPress ZIP and checksum."
+          release="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease)"
+          if ! jq -e --argjson prerelease "$PRERELEASE" '.isDraft == false and .isPrerelease == $prerelease' \
+            <<< "$release" > /dev/null; then
+            echo "::error::The GitHub release for $TAG must be published and match its tag channel (pre-release or stable)."
             exit 1
           fi
 
@@ -111,16 +107,7 @@ jobs:
           persist-credentials: false
 
       - name: Build and verify plugin ZIP
-        run: |
-          docker run --rm -e VERSION -v "$PWD:/app" -w /app php:8.6-cli sh -euc '
-            apt-get update -qq
-            apt-get install -y -qq --no-install-recommends libzip-dev > /dev/null
-            docker-php-ext-install -j"$(nproc)" zip > /dev/null
-            php integrations/wordpress/build-plugin.php "--version=$VERSION"
-            php tests/wordpress_mail.php
-            cd integrations/wordpress/dist
-            sha256sum "rkmail-wordpress-$VERSION.zip" > "rkmail-wordpress-$VERSION.zip.sha256"
-          '
+        run: bash .github/scripts/release/build-wordpress-package.sh
 
       - name: Attach assets and publish
         env:
@@ -146,6 +133,55 @@ jobs:
             "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/dispatches" \
             --input - --jq '.html_url' <<< "$payload")"
           printf '[Packagist update and verification](%s)\n' "$run_url" >> "$GITHUB_STEP_SUMMARY"
+
+  assets:
+    name: Ensure WordPress plugin assets
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [identity, ci]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.identity.outputs.tag }}
+      VERSION: ${{ needs.identity.outputs.version }}
+    steps:
+      - name: Check release assets
+        id: check
+        run: |
+          # Releases published in the GitHub UI have no assets yet; workflow-published ones already do.
+          uploaded="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets \
+            --jq '.assets[] | select(.state == "uploaded" and .size > 0) | .name')"
+          complete=true
+          for asset in "rkmail-wordpress-$VERSION.zip" "rkmail-wordpress-$VERSION.zip.sha256"; do
+            if ! grep -qxF "$asset" <<< "$uploaded"; then
+              complete=false
+            fi
+          done
+          echo "complete=$complete" >> "$GITHUB_OUTPUT"
+          if [[ "$complete" == "true" ]]; then
+            echo "The release already has the WordPress ZIP and its checksum."
+          fi
+
+      - name: Check out verified source
+        if: steps.check.outputs.complete != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.identity.outputs.commit }}
+          persist-credentials: false
+
+      - name: Build and verify plugin ZIP
+        if: steps.check.outputs.complete != 'true'
+        run: bash .github/scripts/release/build-wordpress-package.sh
+
+      - name: Attach assets
+        if: steps.check.outputs.complete != 'true'
+        run: |
+          # Upload ZIP and checksum together so a partial earlier upload cannot leave a mismatched pair.
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
+            "integrations/wordpress/dist/rkmail-wordpress-$VERSION.zip" \
+            "integrations/wordpress/dist/rkmail-wordpress-$VERSION.zip.sha256"
 
   packagist:
     name: Publish to Packagist
