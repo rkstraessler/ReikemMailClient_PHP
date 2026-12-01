@@ -1,13 +1,20 @@
 name: Release
+run-name: Release ${{ inputs.tag || github.event.release.tag_name }} (${{ github.ref_name }})
 
 on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, for example v1.0.1
+        required: true
+        type: string
   release:
     types: [published]
 
 permissions: {}
 
 concurrency:
-  group: release-packagist
+  group: release-${{ inputs.tag || github.event.release.tag_name }}
   cancel-in-progress: false
 
 jobs:
@@ -18,39 +25,61 @@ jobs:
     permissions:
       contents: read
     outputs:
+      commit: ${{ steps.commit.outputs.commit }}
+      tag: ${{ steps.version.outputs.tag }}
       version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
     steps:
-      - name: Validate tag and channel
+      - name: Validate tag and source ref
         id: version
         env:
-          TAG: ${{ github.event.release.tag_name }}
-          PRERELEASE: ${{ github.event.release.prerelease }}
+          TAG: ${{ inputs.tag || github.event.release.tag_name }}
         run: |
-          if [[ ! "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]]; then
+          if [[ ! "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(alpha|beta|[Rr][Cc])(\.?[0-9]+)?)?$ ]]; then
             echo "::error::Release tags must look like v1.2.3 or v1.2.3-beta.1."
             exit 1
           fi
-          version="${TAG#v}"
-          if [[ "$version" == *-* && "$PRERELEASE" != "true" ]]; then
-            echo "::error::Version $version has a pre-release suffix; mark the GitHub release as pre-release."
+          if [[ "$GITHUB_REF" != "refs/heads/main" && "$GITHUB_REF" != "refs/tags/$TAG" ]]; then
+            echo "::error::Run this workflow from main or from the matching release tag."
             exit 1
           fi
-          if [[ "$version" != *-* && "$PRERELEASE" == "true" ]]; then
-            echo "::error::Stable version $version must not be marked as pre-release."
-            exit 1
+          prerelease=false
+          if [[ "$TAG" == *-* ]]; then
+            prerelease=true
           fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+          printf 'tag=%s\nversion=%s\nprerelease=%s\n' "$TAG" "${TAG#v}" "$prerelease" >> "$GITHUB_OUTPUT"
 
-      - name: Check out tag
+      - name: Check out release source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Verify the tag commit is on main
+      - name: Verify the release commit is on main
+        id: commit
         run: |
-          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
-            echo "::error::The release tag must point to a commit on main."
+          commit="$(git rev-parse HEAD)"
+          if ! git merge-base --is-ancestor "$commit" origin/main; then
+            echo "::error::The release must point to a commit on main."
+            exit 1
+          fi
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+      - name: Verify the published GitHub release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
+        run: |
+          release="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets)"
+          if ! jq -e --argjson prerelease "$PRERELEASE" --arg zip "rkmail-wordpress-$VERSION.zip" '
+            .isDraft == false and .isPrerelease == $prerelease and
+            ([.assets[] | select(.state == "uploaded" and .size > 0) | .name] |
+             index($zip) != null and index($zip + ".sha256") != null)
+          ' <<< "$release" > /dev/null; then
+            echo "::error::The published release must match its tag channel and include the WordPress ZIP and checksum."
             exit 1
           fi
 
@@ -61,20 +90,24 @@ jobs:
     permissions:
       contents: read
 
-  wordpress:
-    name: Attach WordPress plugin
+  publish:
+    name: Publish GitHub release
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     needs: [identity, ci]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: write
     env:
+      TAG: ${{ needs.identity.outputs.tag }}
       VERSION: ${{ needs.identity.outputs.version }}
-      TAG: ${{ github.event.release.tag_name }}
+      RELEASE_COMMIT: ${{ needs.identity.outputs.commit }}
+      PRERELEASE: ${{ needs.identity.outputs.prerelease }}
     steps:
-      - name: Check out tag
+      - name: Check out verified source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.identity.outputs.commit }}
           persist-credentials: false
 
       - name: Build and verify plugin ZIP
@@ -89,21 +122,34 @@ jobs:
             sha256sum "rkmail-wordpress-$VERSION.zip" > "rkmail-wordpress-$VERSION.zip.sha256"
           '
 
-      - name: Upload release assets
+      - name: Attach assets and publish
         env:
           GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/release/publish-github-release.sh
+
+  dispatch:
+    name: Start Packagist update on the tag
+    needs: [identity, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch the tag workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.identity.outputs.tag }}
         run: |
-          existing="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
-          for asset in "rkmail-wordpress-$VERSION.zip" "rkmail-wordpress-$VERSION.zip.sha256"; do
-            if grep -qxF "$asset" <<<"$existing"; then
-              echo "::notice::$asset is already attached; keeping the existing asset."
-              continue
-            fi
-            gh release upload "$TAG" "integrations/wordpress/dist/$asset" --repo "$GITHUB_REPOSITORY"
-          done
+          # A release created with GITHUB_TOKEN does not fire another workflow.
+          payload="$(jq -cn --arg tag "$TAG" '{ref: $tag, inputs: {tag: $tag}}')"
+          run_url="$(gh api --method POST -H 'X-GitHub-Api-Version: 2026-03-10' \
+            "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/dispatches" \
+            --input - --jq '.html_url' <<< "$payload")"
+          printf '[Packagist update and verification](%s)\n' "$run_url" >> "$GITHUB_STEP_SUMMARY"
 
   packagist:
     name: Publish to Packagist
+    if: startsWith(github.ref, 'refs/tags/')
     needs: [identity, ci]
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -114,6 +160,7 @@ jobs:
     env:
       PACKAGE: reikem/mail-client
       VERSION: ${{ needs.identity.outputs.version }}
+      RELEASE_COMMIT: ${{ needs.identity.outputs.commit }}
     steps:
       - name: Trigger Packagist update
         env:
@@ -126,10 +173,9 @@ jobs:
             exit 1
           fi
           body="$(jq -cn --arg url "$REPOSITORY_URL" '{repository: $url}')"
-          if ! response="$(curl -fsS -X POST 'https://packagist.org/api/update-package' \
-            -H 'Content-Type: application/json' \
-            -H "Authorization: Bearer ${PACKAGIST_USERNAME}:${PACKAGIST_TOKEN}" \
-            --data "$body")"; then
+          if ! response="$(printf 'Authorization: Bearer %s:%s\n' "$PACKAGIST_USERNAME" "$PACKAGIST_TOKEN" | \
+            curl -fsS --connect-timeout 10 --max-time 60 -X POST 'https://packagist.org/api/update-package' \
+              -H @- -H 'Content-Type: application/json' --data "$body")"; then
             echo "::error::The Packagist update request failed."
             exit 1
           fi
@@ -141,20 +187,20 @@ jobs:
 
       - name: Verify the release on Packagist
         run: |
-          url="https://repo.packagist.org/p2/${PACKAGE}.json"
+          url="https://packagist.org/packages/${PACKAGE}.json"
           for attempt in $(seq 1 30); do
-            reference="$(curl -fsS "$url" | jq -r --arg package "$PACKAGE" --arg version "$VERSION" \
-              '.packages[$package][]? | select(.version == $version or .version == ("v" + $version)) | .source.reference' || true)"
-            if [[ "$reference" == "$GITHUB_SHA" ]]; then
-              echo "$PACKAGE $VERSION is available on Packagist at $GITHUB_SHA."
+            reference="$(curl -fsS --max-time 5 "$url" | jq -r --arg version "$VERSION" \
+              '.package.versions | (.[$version] // .["v" + $version]) | .source.reference // empty' || true)"
+            if [[ "$reference" == "$RELEASE_COMMIT" ]]; then
+              echo "$PACKAGE $VERSION is available on Packagist at $RELEASE_COMMIT."
               exit 0
             fi
             if [[ -n "$reference" ]]; then
-              echo "::error::Packagist lists $VERSION for commit $reference instead of $GITHUB_SHA."
+              echo "::error::Packagist lists $VERSION for commit $reference instead of $RELEASE_COMMIT."
               exit 1
             fi
             echo "Waiting for Packagist (attempt $attempt/30)..."
             sleep 20
           done
-          echo "::error::$PACKAGE $VERSION did not appear on Packagist within 10 minutes."
+          echo "::error::$PACKAGE $VERSION did not appear on Packagist after 30 attempts."
           exit 1
