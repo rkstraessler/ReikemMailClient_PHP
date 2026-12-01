@@ -54,17 +54,17 @@ jobs:
       matrix:
         php: ['8.0', '8.1', '8.2', '8.3', '8.4', '8.5', '8.6']
     steps:
+      - name: Install Git and the zip extension
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends git libzip-dev > /dev/null
+          docker-php-ext-install -j"$(nproc)" zip > /dev/null
+          php -m | grep -qx zip
+
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - name: Install zip extension
-        run: |
-          apt-get update -qq
-          apt-get install -y -qq --no-install-recommends libzip-dev > /dev/null
-          docker-php-ext-install -j"$(nproc)" zip > /dev/null
-          php -m | grep -qx zip
 
       - name: Lint PHP files
         run: find src tests integrations -name '*.php' -print0 | xargs -0 -n1 php -l
