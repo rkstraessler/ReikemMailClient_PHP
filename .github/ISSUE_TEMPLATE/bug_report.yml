@@ -1,0 +1,53 @@
+name: Bug report
+description: Report a problem with the PHP client or the WordPress plugin.
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please do not include real API URLs, auth keys, adapter keys or personal data. Report security issues privately via the security policy.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - PHP client
+        - WordPress plugin
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Package version
+      placeholder: 1.0.0
+    validations:
+      required: true
+  - type: input
+    id: php
+    attributes:
+      label: PHP version
+      placeholder: '8.3'
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the actual and the expected behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: A minimal code example with placeholder data.
+      render: php
+    validations:
+      required: true
+  - type: textarea
+    id: response
+    attributes:
+      label: Exception or API response
+      description: Remove credentials, recipients and mail contents before pasting.
+      render: text

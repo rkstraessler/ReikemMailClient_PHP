@@ -1,0 +1,78 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  package:
+    name: Validate package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate composer.json
+        run: docker run --rm -v "$PWD:/app" -w /app composer:2 composer validate --strict --no-interaction
+
+      - name: Check Composer distribution contents
+        run: |
+          files="$(git archive --format=tar HEAD | tar -t)"
+          for required in composer.json LICENSE README.md src/EmailAPIClient.php src/MailStatus.php src/DTO/EmailAttachment.php; do
+            if ! grep -qxF "$required" <<<"$files"; then
+              echo "::error::$required is missing from the Composer distribution."
+              exit 1
+            fi
+          done
+          if grep -E '^(\.github|tests|integrations)/' <<<"$files"; then
+            echo "::error::Development files must be export-ignored in .gitattributes."
+            exit 1
+          fi
+          echo "Composer distribution: $(wc -l <<<"$files") entries."
+
+  tests:
+    name: Tests (PHP ${{ matrix.php }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container:
+      image: php:${{ matrix.php }}-cli
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.0', '8.1', '8.2', '8.3', '8.4', '8.5', '8.6']
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install zip extension
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends libzip-dev > /dev/null
+          docker-php-ext-install -j"$(nproc)" zip > /dev/null
+          php -m | grep -qx zip
+
+      - name: Lint PHP files
+        run: find src tests integrations -name '*.php' -print0 | xargs -0 -n1 php -l
+
+      - name: Client integration tests
+        run: php tests/run.php
+
+      - name: WordPress plugin build and tests
+        run: |
+          php integrations/wordpress/build-plugin.php
+          php tests/wordpress_mail.php

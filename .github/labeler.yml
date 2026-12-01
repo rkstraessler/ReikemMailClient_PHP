@@ -1,0 +1,15 @@
+'area: client':
+  - changed-files:
+      - any-glob-to-any-file: ['src/**']
+
+'area: wordpress':
+  - changed-files:
+      - any-glob-to-any-file: ['integrations/wordpress/**', 'tests/wordpress_mail.php', 'tests/fixtures/wordpress_api.php']
+
+documentation:
+  - changed-files:
+      - any-glob-to-any-file: ['**/*.md', 'docs/**']
+
+ci:
+  - changed-files:
+      - any-glob-to-any-file: ['.github/**']

@@ -1,0 +1,28 @@
+name: Feature request
+description: Suggest an improvement for the PHP client or the WordPress plugin.
+labels:
+  - enhancement
+body:
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - PHP client
+        - WordPress plugin
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to achieve, and what is missing today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the API or behavior you would like. Mention whether it needs support from the RKMail API.
+    validations:
+      required: true

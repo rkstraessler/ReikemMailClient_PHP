@@ -1,0 +1,54 @@
+{
+  "name": "reikem/mail-client",
+  "description": "PHP client for the RKMail email API: send single, list and personalized batch mails, query history and download files.",
+  "type": "library",
+  "license": "MIT",
+  "keywords": [
+    "email",
+    "mail",
+    "api-client",
+    "rkmail",
+    "reikem",
+    "wordpress"
+  ],
+  "homepage": "https://github.com/rkstraessler/ReikemMailClient_PHP",
+  "authors": [
+    {
+      "name": "Reikem IT Systemhaus GmbH",
+      "homepage": "https://reikem.de"
+    }
+  ],
+  "support": {
+    "issues": "https://github.com/rkstraessler/ReikemMailClient_PHP/issues",
+    "source": "https://github.com/rkstraessler/ReikemMailClient_PHP",
+    "security": "https://github.com/rkstraessler/ReikemMailClient_PHP/security/policy"
+  },
+  "require": {
+    "php": "^8.0",
+    "ext-curl": "*"
+  },
+  "suggest": {
+    "ext-fileinfo": "Detects attachment MIME types; falls back to application/octet-stream."
+  },
+  "autoload": {
+    "psr-4": {
+      "Reikem\\RKMail_Client\\": "src/"
+    }
+  },
+  "config": {
+    "sort-packages": true
+  },
+  "scripts": {
+    "test": "@php tests/run.php",
+    "build:wordpress": "@php integrations/wordpress/build-plugin.php",
+    "test:wordpress": [
+      "@build:wordpress",
+      "@php tests/wordpress_mail.php"
+    ]
+  },
+  "scripts-descriptions": {
+    "test": "Run the client integration suite against a local fixture server.",
+    "build:wordpress": "Bundle the client into the WordPress plugin and build the installable ZIP.",
+    "test:wordpress": "Build the WordPress plugin and run its isolated hook tests."
+  }
+}

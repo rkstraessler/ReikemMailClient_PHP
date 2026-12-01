@@ -1,0 +1,18 @@
+# Composer
+/vendor/
+/composer.lock
+/composer.phar
+
+# Local configuration
+local.php
+*.local.php
+.env
+.env.*
+
+# Editors
+.idea/
+.vscode/
+
+# WordPress plugin build output
+/integrations/wordpress/dist/
+/integrations/wordpress/rkmail/client/
