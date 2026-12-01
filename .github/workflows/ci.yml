@@ -47,8 +47,6 @@ jobs:
     name: Tests (PHP ${{ matrix.php }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    container:
-      image: php:${{ matrix.php }}-cli
     strategy:
       fail-fast: false
       matrix:
@@ -59,20 +57,17 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install zip extension
+      - name: Test PHP client and WordPress plugin
+        env:
+          PHP_VERSION: ${{ matrix.php }}
         run: |
-          apt-get update -qq
-          apt-get install -y -qq --no-install-recommends libzip-dev > /dev/null
-          docker-php-ext-install -j"$(nproc)" zip > /dev/null
-          php -m | grep -qx zip
-
-      - name: Lint PHP files
-        run: find src tests integrations -name '*.php' -print0 | xargs -0 -n1 php -l
-
-      - name: Client integration tests
-        run: php tests/run.php
-
-      - name: WordPress plugin build and tests
-        run: |
-          php integrations/wordpress/build-plugin.php
-          php tests/wordpress_mail.php
+          docker run --rm -v "$PWD:/app" -w /app "php:${PHP_VERSION}-cli" sh -euc '
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends libzip-dev > /dev/null
+            docker-php-ext-install -j"$(nproc)" zip > /dev/null
+            php -m | grep -qx zip
+            find src tests integrations -name "*.php" -print0 | xargs -0 -n1 php -l
+            php tests/run.php
+            php integrations/wordpress/build-plugin.php
+            php tests/wordpress_mail.php
+          '
