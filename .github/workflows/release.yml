@@ -169,28 +169,36 @@ jobs:
           REPOSITORY_URL: ${{ github.server_url }}/${{ github.repository }}
         run: |
           if [[ -z "$PACKAGIST_USERNAME" || -z "$PACKAGIST_TOKEN" ]]; then
-            echo "::error::PACKAGIST_USERNAME and PACKAGIST_TOKEN must be set in the packagist environment."
-            exit 1
+            echo "::warning::Packagist API credentials are unavailable. Waiting for the GitHub webhook."
+            exit 0
           fi
           body="$(jq -cn --arg url "$REPOSITORY_URL" '{repository: $url}')"
           if ! response="$(printf 'Authorization: Bearer %s:%s\n' "$PACKAGIST_USERNAME" "$PACKAGIST_TOKEN" | \
             curl -fsS --connect-timeout 10 --max-time 60 -X POST 'https://packagist.org/api/update-package' \
               -H @- -H 'Content-Type: application/json' --data "$body")"; then
-            echo "::error::The Packagist update request failed."
-            exit 1
+            echo "::warning::The Packagist update request failed. Waiting for the GitHub webhook."
+            exit 0
           fi
           if [[ "$(jq -r '.status // empty' <<<"$response")" != "success" ]]; then
-            echo "::error::Packagist did not accept the update request."
-            exit 1
+            echo "::warning::Packagist did not accept the update request. Waiting for the GitHub webhook."
+            exit 0
           fi
           echo "Packagist accepted the update request."
 
       - name: Verify the release on Packagist
         run: |
-          url="https://packagist.org/packages/${PACKAGE}.json"
+          url="https://repo.packagist.org/p2/${PACKAGE}.json"
           for attempt in $(seq 1 30); do
-            reference="$(curl -fsS --max-time 5 "$url" | jq -r --arg version "$VERSION" \
-              '.package.versions | (.[$version] // .["v" + $version]) | .source.reference // empty' || true)"
+            reference="$(curl -fsS --max-time 5 "$url" | jq -r --arg package "$PACKAGE" --arg version "$VERSION" '
+              .minified as $format
+              | foreach (.packages[$package][]?) as $entry ({ };
+                  if $format == "composer/2.0" then
+                    (. + $entry | with_entries(select(.value != "__unset")))
+                  else
+                    $entry
+                  end;
+                  select(.version == $version or .version == ("v" + $version)) | .source.reference // empty)
+            ' || true)"
             if [[ "$reference" == "$RELEASE_COMMIT" ]]; then
               echo "$PACKAGE $VERSION is available on Packagist at $RELEASE_COMMIT."
               exit 0
